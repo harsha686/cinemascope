@@ -14,6 +14,7 @@ const HomePage                    = lazy(() => import('./pages/HomePage'));
 const MoviesPage                  = lazy(() => import('./pages/MoviesPage'));
 const MovieDetailPage             = lazy(() => import('./pages/MovieDetailPage'));
 const CityPage                    = lazy(() => import('./pages/CityPage'));
+const ShowtimesPage               = lazy(() => import('./pages/ShowtimesPage'));
 const TheaterPage                 = lazy(() => import('./pages/TheaterPage'));
 const ScreenPage                  = lazy(() => import('./pages/ScreenPage'));
 const ComparePage                 = lazy(() => import('./pages/ComparePage'));
@@ -87,6 +88,7 @@ export default function App() {
                     <Route path="/watchlist"                    element={<WatchlistPage />} />
                     <Route path="/collection/:collectionId"     element={<CollectionPage />} />
                     <Route path="/city/:cityId"                 element={<CityPage />} />
+                    <Route path="/showtimes"                    element={<ShowtimesPage />} />
                     <Route path="/theater/:theaterId"           element={<TheaterPage />} />
                     <Route path="/theater/:theaterId/screen/:screenId" element={<ScreenPage />} />
                     <Route path="/compare"                      element={<ComparePage />} />

@@ -1,7 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { MapPin, Monitor, ChevronRight, GitCompare, Edit3, Star, MessageSquare, Sliders, PenSquare, Trash2, Plus } from 'lucide-react';
+import { MapPin, Monitor, ChevronRight, GitCompare, Edit3, Star, MessageSquare, Sliders, PenSquare, Trash2, Plus, Clock } from 'lucide-react';
 import { useApp } from '../AppContext';
+import ShowtimeChips from '../components/showtimes/ShowtimeChips';
+import {
+  getShowtimeDates,
+  getMoviesPlayingAtTheater,
+  getTheaterShowtimesForMovie,
+} from '../services/showtimesService';
 import TheaterMap from '../components/city/TheaterMap';
 import AdminTheaterFormModal from '../components/admin/AdminTheaterFormModal';
 import AddTheaterModal from '../components/theaters/AddTheaterModal';
@@ -114,9 +120,15 @@ export default function TheaterPage() {
   const theater = getTheater(theaterId);
   const city = theater ? getCity(theater.cityId) : null;
 
-  const [activeTab, setActiveTab] = useState('screens');
+  const [activeTab, setActiveTab] = useState('showtimes');
   const [showEditModal, setShowEditModal] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
+
+  const showtimeDates = useMemo(() => getShowtimeDates(7), []);
+  const [selectedDate, setSelectedDate] = useState(showtimeDates[0]?.iso || '');
+  const [timeFilter, setTimeFilter] = useState('all');
+  const [hidePastShows, setHidePastShows] = useState(true);
+  const moviesAtTheater = useMemo(() => getMoviesPlayingAtTheater(state.movies, theater), [state.movies, theater]);
 
   // Review states
   const [showComposer, setShowComposer] = useState(false);
@@ -214,6 +226,7 @@ export default function TheaterPage() {
   }
 
   const tabs = [
+    { id: 'showtimes', label: `Now Playing (${moviesAtTheater.length})` },
     { id: 'screens', label: 'Screens' },
     { id: 'reviews', label: `Reviews (${allTheaterReviews.length})` },
     { id: 'about', label: 'About' },
@@ -395,6 +408,140 @@ export default function TheaterPage() {
 
       {/* Tab Content */}
       <div className="container" style={{ padding: '32px 24px' }}>
+        {/* SHOWTIMES / NOW PLAYING TAB */}
+        {activeTab === 'showtimes' && (
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 12, marginBottom: 20 }}>
+              <div>
+                <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: 16, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--text-primary)', marginBottom: 4 }}>
+                  Now Playing & Showtimes
+                </h2>
+                <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: 0 }}>
+                  Live schedule mapped to {theater.name}&apos;s screens in {city?.name || 'this city'}
+                </p>
+              </div>
+              {selectedDate === showtimeDates[0]?.iso && (
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={hidePastShows} onChange={e => setHidePastShows(e.target.checked)} style={{ accentColor: 'var(--gold)' }} />
+                  Hide past shows
+                </label>
+              )}
+            </div>
+
+            {/* Date Strip */}
+            <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 8, marginBottom: 14 }}>
+              {showtimeDates.map(d => {
+                const active = d.iso === selectedDate;
+                return (
+                  <button
+                    key={d.iso}
+                    type="button"
+                    onClick={() => setSelectedDate(d.iso)}
+                    style={{
+                      minWidth: 70, padding: '7px 10px', borderRadius: 8, cursor: 'pointer', flexShrink: 0,
+                      border: `1px solid ${active ? 'var(--gold)' : 'var(--border-subtle)'}`,
+                      background: active ? 'var(--gold)' : 'var(--bg-card)',
+                      color: active ? '#0a0806' : 'var(--text-primary)',
+                      display: 'flex', flexDirection: 'column', alignItems: 'center',
+                    }}
+                  >
+                    <span style={{ fontSize: 10, textTransform: 'uppercase', opacity: active ? 0.85 : 0.65 }}>{d.dayLabel}</span>
+                    <span style={{ fontSize: 14, fontWeight: 700 }}>{d.dateNum}</span>
+                    <span style={{ fontSize: 10, opacity: active ? 0.85 : 0.65 }}>{d.monthLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Time of day pills */}
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 20 }}>
+              {[
+                { id: 'all', label: 'All Times' },
+                { id: 'starting_soon', label: 'Starting Soon' },
+                { id: 'morning', label: 'Morning' },
+                { id: 'afternoon', label: 'Afternoon' },
+                { id: 'evening', label: 'Evening' },
+                { id: 'night', label: 'Night' },
+              ].map(tb => {
+                const active = timeFilter === tb.id;
+                return (
+                  <button
+                    key={tb.id}
+                    type="button"
+                    onClick={() => setTimeFilter(tb.id)}
+                    style={{
+                      padding: '5px 12px', borderRadius: 999, fontSize: 11, cursor: 'pointer',
+                      border: `1px solid ${active ? 'var(--gold)' : 'var(--border-subtle)'}`,
+                      background: active ? 'rgba(201,168,76,0.14)' : 'transparent',
+                      color: active ? 'var(--gold)' : 'var(--text-muted)',
+                    }}
+                  >
+                    {tb.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {moviesAtTheater.length === 0 ? (
+              <div style={{ padding: 36, textAlign: 'center', background: 'var(--bg-card)', border: '1px dashed var(--border)', borderRadius: 8 }}>
+                <Clock size={28} color="var(--gold-dim)" style={{ margin: '0 auto 10px' }} />
+                <div style={{ fontSize: 15, color: 'var(--text-primary)', marginBottom: 4 }}>No movies currently scheduled</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Check back when new releases open in {city?.name}.</div>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                {moviesAtTheater.map(m => {
+                  const rawShows = getTheaterShowtimesForMovie(m, theater, selectedDate);
+                  const filteredShows = rawShows.filter(s => {
+                    if (timeFilter === 'starting_soon') return s.status === 'starting_soon';
+                    if (['morning', 'afternoon', 'evening', 'night'].includes(timeFilter)) return s.bucket === timeFilter;
+                    return true;
+                  });
+                  return (
+                    <div
+                      key={m.id}
+                      style={{
+                        background: 'var(--bg-card)',
+                        border: '1px solid var(--border-subtle)',
+                        borderRadius: 10,
+                        padding: 18,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 12,
+                      }}
+                    >
+                      <div
+                        onClick={() => navigate(`/movie/${m.id}`)}
+                        style={{ display: 'flex', alignItems: 'center', gap: 12, cursor: 'pointer' }}
+                      >
+                        {m.posterUrl && (
+                          <img src={m.posterUrl} alt={m.title} style={{ width: 42, height: 62, objectFit: 'cover', borderRadius: 4 }} />
+                        )}
+                        <div>
+                          <div style={{ fontFamily: 'var(--font-serif)', fontSize: 17, color: 'var(--text-primary)' }}>
+                            {m.title}
+                          </div>
+                          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                            {m.language} · {m.runtime || '2h 30m'} · {(m.genres || []).slice(0, 2).join(', ')}
+                          </div>
+                        </div>
+                      </div>
+
+                      <ShowtimeChips
+                        showtimes={filteredShows}
+                        movie={m}
+                        theater={theater}
+                        cityId={theater.cityId}
+                        hidePast={hidePastShows}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* SCREENS TAB */}
         {activeTab === 'screens' && (
           <div>

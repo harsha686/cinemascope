@@ -77,6 +77,7 @@ export default function Navbar() {
   const primaryLinks = useMemo(() => [
     { to: '/discover', label: 'Discover' },
     { to: `/city/${activeCity?.id || 'visakhapatnam'}`, label: 'Theaters' },
+    { to: '/showtimes', label: 'Showtimes' },
     { to: '/compare', label: 'Compare' },
     { to: '/weekend', label: 'Weekend Pick' },
   ], [activeCity]);

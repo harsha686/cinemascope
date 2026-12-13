@@ -184,7 +184,17 @@ export default function CityPage() {
                 {city.name}
               </h1>
             </div>
-            <div style={{ display: 'flex', gap: 28, alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: 24, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  dispatch({ type: 'SET_CITY', payload: city });
+                  navigate('/showtimes');
+                }}
+              >
+                Live Showtimes in {city.name} →
+              </button>
               <div style={{ textAlign: 'center' }}>
                 <div style={{ fontSize: 26, fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1.1 }}>{theaters.length}</div>
                 <div style={{ fontSize: 10, color: 'var(--text-muted)', letterSpacing: '0.08em', textTransform: 'uppercase', marginTop: 2 }}>Theaters</div>

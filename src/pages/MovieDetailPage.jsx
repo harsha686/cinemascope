@@ -18,6 +18,13 @@ import { SOCIAL_CONTENT_TYPES } from '../services/socialSharingService';
 import { getMovieWinningHistory, isWeekendSeries } from '../services/weekendPickService';
 import { fetchFullTmdbMovieDetails } from '../services/tmdbService';
 import { supabaseService, isSupabaseConfigured } from '../services/supabase';
+import ShowtimeChips from '../components/showtimes/ShowtimeChips';
+import {
+  getShowtimeDates,
+  getTheatersForMovieInCity,
+  getTheaterShowtimesForMovie,
+  getBookingUrls,
+} from '../services/showtimesService';
 
 // Helper to construct real BookMyShow ticket search URL
 const getBookMyShowUrl = (movieTitle, cityId = 'visakhapatnam', theaterName = '') => {
@@ -283,29 +290,30 @@ export default function MovieDetailPage() {
   }, [movie, isTmdbMovie]);
 
   // Theaters showing this movie in the current city
+  const showtimeDates = useMemo(() => getShowtimeDates(7), []);
+  const [selectedShowDate, setSelectedShowDate] = useState(showtimeDates[0]?.iso || '');
+  const [showTimeFilter, setShowTimeFilter] = useState('all');
+
   const localTheaters = useMemo(() => {
     if (!currentCity || !movie || isTmdbMovie || isOldMovie) return [];
     if (effectiveStatus !== 'CURRENTLY_SHOWING') return [];
     const cityTheaters = getCityTheaters(currentCity.id);
-    if (movie.theaters && Array.isArray(movie.theaters) && movie.theaters.length > 0) {
-      return cityTheaters.filter(t => movie.theaters.includes(t.id));
-    }
-    return [];
+    return getTheatersForMovieInCity(movie, cityTheaters);
   }, [getCityTheaters, currentCity, movie, isTmdbMovie, isOldMovie, effectiveStatus]);
 
   // Cities that have confirmed theater screenings for this movie
   const citiesWithScreenings = useMemo(() => {
-    if (!movie || !Array.isArray(movie.theaters)) return [];
+    if (!movie || effectiveStatus !== 'CURRENTLY_SHOWING') return [];
     return allCities.map(city => {
       const cityTheaters = getCityTheaters(city.id);
-      const showingTheaters = cityTheaters.filter(t => movie.theaters.includes(t.id));
+      const showingTheaters = getTheatersForMovieInCity(movie, cityTheaters);
       return {
         ...city,
         theatersCount: showingTheaters.length,
         theaters: showingTheaters,
       };
     });
-  }, [movie, allCities, getCityTheaters]);
+  }, [movie, effectiveStatus, allCities, getCityTheaters]);
 
   // Active review list based on tab
   const activeReviews = useMemo(() => {
@@ -968,14 +976,77 @@ export default function MovieDetailPage() {
                   </div>
                 </div>
 
+                {/* Date & Time Filters for Live Showtimes */}
+                {localTheaters.length > 0 && (
+                  <div style={{ marginBottom: 20, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 4 }}>
+                      {showtimeDates.map(d => {
+                        const active = d.iso === selectedShowDate;
+                        return (
+                          <button
+                            key={d.iso}
+                            type="button"
+                            onClick={() => setSelectedShowDate(d.iso)}
+                            style={{
+                              minWidth: 68, padding: '6px 10px', borderRadius: 8, cursor: 'pointer', flexShrink: 0,
+                              border: `1px solid ${active ? 'var(--gold)' : 'var(--border-subtle)'}`,
+                              background: active ? 'var(--gold)' : 'var(--bg-card)',
+                              color: active ? '#0a0806' : 'var(--text-primary)',
+                              display: 'flex', flexDirection: 'column', alignItems: 'center',
+                            }}
+                          >
+                            <span style={{ fontSize: 10, textTransform: 'uppercase', opacity: active ? 0.85 : 0.65 }}>{d.dayLabel}</span>
+                            <span style={{ fontSize: 14, fontWeight: 700 }}>{d.dateNum}</span>
+                            <span style={{ fontSize: 10, opacity: active ? 0.85 : 0.65 }}>{d.monthLabel}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      {[
+                        { id: 'all', label: 'All Times' },
+                        { id: 'starting_soon', label: 'Starting Soon' },
+                        { id: 'morning', label: 'Morning' },
+                        { id: 'afternoon', label: 'Afternoon' },
+                        { id: 'evening', label: 'Evening' },
+                        { id: 'night', label: 'Night' },
+                      ].map(tb => {
+                        const active = showTimeFilter === tb.id;
+                        return (
+                          <button
+                            key={tb.id}
+                            type="button"
+                            onClick={() => setShowTimeFilter(tb.id)}
+                            style={{
+                              padding: '4px 11px', borderRadius: 999, fontSize: 11, cursor: 'pointer',
+                              border: `1px solid ${active ? 'var(--gold)' : 'var(--border-subtle)'}`,
+                              background: active ? 'rgba(201,168,76,0.14)' : 'transparent',
+                              color: active ? 'var(--gold)' : 'var(--text-muted)',
+                            }}
+                          >
+                            {tb.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* Confirmed Theaters List */}
                 {localTheaters.length > 0 ? (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: 16 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))', gap: 16 }}>
                     {localTheaters.map(t => {
                       const primaryScreen = (t.screens && t.screens.length > 0)
                         ? (t.screens.find(s => s.aspectRatio === movie.aspectRatio) || t.screens[0])
                         : null;
                       const bmsTheaterUrl = getBookMyShowUrl(movie.title, currentCity?.id, t.name);
+                      const districtTheaterUrl = getBookingUrls(movie.title, currentCity?.id, t.name).districtUrl;
+                      const rawShows = getTheaterShowtimesForMovie(movie, t, selectedShowDate);
+                      const theaterShows = rawShows.filter(s => {
+                        if (showTimeFilter === 'starting_soon') return s.status === 'starting_soon';
+                        if (['morning', 'afternoon', 'evening', 'night'].includes(showTimeFilter)) return s.bucket === showTimeFilter;
+                        return true;
+                      });
 
                       return (
                         <div
@@ -1072,7 +1143,22 @@ export default function MovieDetailPage() {
                             </div>
                           )}
 
-                          {/* Action Buttons: Book on BMS & View Specs */}
+                          {/* Live Showtimes */}
+                          <div onClick={e => e.stopPropagation()} style={{ paddingTop: 4 }}>
+                            <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 6 }}>
+                              Showtimes
+                            </div>
+                            <ShowtimeChips
+                              showtimes={theaterShows}
+                              movie={movie}
+                              theater={t}
+                              cityId={currentCity?.id}
+                              hidePast={selectedShowDate === showtimeDates[0]?.iso}
+                              compact
+                            />
+                          </div>
+
+                          {/* Action Buttons: Book on BMS & District & View Specs */}
                           <div style={{
                             marginTop: 'auto',
                             paddingTop: 12,
@@ -1083,30 +1169,53 @@ export default function MovieDetailPage() {
                             gap: 8,
                             flexWrap: 'wrap',
                           }}>
-                            <a
-                              href={bmsTheaterUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={(e) => e.stopPropagation()}
-                              style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 5,
-                                fontSize: 11,
-                                fontWeight: 600,
-                                color: '#ffffff',
-                                background: 'rgba(220, 53, 69, 0.88)',
-                                padding: '5px 10px',
-                                borderRadius: 4,
-                                textDecoration: 'none',
-                                transition: 'background 150ms ease',
-                              }}
-                              onMouseEnter={e => e.currentTarget.style.background = '#d32f2f'}
-                              onMouseLeave={e => e.currentTarget.style.background = 'rgba(220, 53, 69, 0.88)'}
-                            >
-                              <Ticket size={12} />
-                              <span>Book on BookMyShow ↗</span>
-                            </a>
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                              <a
+                                href={bmsTheaterUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 5,
+                                  fontSize: 11,
+                                  fontWeight: 600,
+                                  color: '#ffffff',
+                                  background: 'rgba(220, 53, 69, 0.88)',
+                                  padding: '5px 10px',
+                                  borderRadius: 4,
+                                  textDecoration: 'none',
+                                  transition: 'background 150ms ease',
+                                }}
+                                onMouseEnter={e => e.currentTarget.style.background = '#d32f2f'}
+                                onMouseLeave={e => e.currentTarget.style.background = 'rgba(220, 53, 69, 0.88)'}
+                              >
+                                <Ticket size={12} />
+                                <span>BookMyShow ↗</span>
+                              </a>
+                              <a
+                                href={districtTheaterUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                  fontSize: 11,
+                                  fontWeight: 600,
+                                  color: '#e9d5ff',
+                                  background: 'rgba(139, 92, 246, 0.22)',
+                                  border: '1px solid rgba(139, 92, 246, 0.45)',
+                                  padding: '5px 10px',
+                                  borderRadius: 4,
+                                  textDecoration: 'none',
+                                }}
+                              >
+                                <span>District ↗</span>
+                              </a>
+                            </div>
 
                             <div style={{
                               display: 'inline-flex',
