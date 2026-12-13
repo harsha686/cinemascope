@@ -61,8 +61,9 @@ export function getTodayDateString() {
 /**
  * Computes the real-time dynamic movie status:
  * - If status is explicitly 'ARCHIVED', it remains 'ARCHIVED'
- * - If releaseDate <= today, it has been released and is 'CURRENTLY_SHOWING' (Now Showing)
  * - If releaseDate > today, it is 'COMING_SOON' (Coming Soon)
+ * - If releaseDate <= today, it is 'CURRENTLY_SHOWING' only while within its active theatrical window
+ *   (and not already released on OTT without local theater assignments); otherwise 'ARCHIVED'
  */
 export function getEffectiveMovieStatus(movie, today = getTodayDateString()) {
   if (!movie) return 'COMING_SOON';
@@ -73,11 +74,32 @@ export function getEffectiveMovieStatus(movie, today = getTodayDateString()) {
   const releaseDateStr = dateMatch ? dateMatch[0] : rawDate;
 
   if (releaseDateStr && /^\d{4}-\d{2}-\d{2}$/.test(releaseDateStr)) {
-    if (releaseDateStr <= today) {
-      return 'CURRENTLY_SHOWING';
-    } else {
+    if (releaseDateStr > today) {
       return 'COMING_SOON';
     }
+
+    const hasTheaters = Array.isArray(movie.theaters) && movie.theaters.length > 0;
+    const rawOttDate = (movie.ottReleaseDate || movie.ott_release_date || '').toString().trim();
+    const ottMatch = rawOttDate.match(/^\d{4}-\d{2}-\d{2}/);
+    const ottDateStr = ottMatch ? ottMatch[0] : '';
+
+    // If OTT release has arrived and no local theaters are assigned, it is no longer in theaters
+    if (ottDateStr && ottDateStr <= today && !hasTheaters) {
+      return 'ARCHIVED';
+    }
+
+    const releaseMs = new Date(`${releaseDateStr}T00:00:00Z`).getTime();
+    const todayMs = new Date(`${today}T00:00:00Z`).getTime();
+    const daysSinceRelease = (todayMs - releaseMs) / (1000 * 60 * 60 * 24);
+
+    // Auto-imported / un-theatered movies expire from Now Showing after 45 days;
+    // theater-assigned movies expire after 75 days
+    const maxTheatricalDays = hasTheaters ? 75 : 45;
+    if (!isNaN(daysSinceRelease) && daysSinceRelease > maxTheatricalDays) {
+      return 'ARCHIVED';
+    }
+
+    return 'CURRENTLY_SHOWING';
   }
 
   return movie.status || 'CURRENTLY_SHOWING';
@@ -161,7 +183,7 @@ export async function fetchLiveIndianCatalog({ deletedMovieIds = [], limit = 8 }
   const deletedSet = new Set((deletedMovieIds || []).map(id => String(id).toLowerCase()));
   const today = new Date().toISOString().split('T')[0];
   const dPast = new Date();
-  dPast.setDate(dPast.getDate() - 75); // Last 75 days
+  dPast.setDate(dPast.getDate() - 35); // Last 35 days (active theatrical window)
   const gteDate = dPast.toISOString().split('T')[0];
 
   const dFuture = new Date();
@@ -252,6 +274,10 @@ export async function fetchLiveIndianCatalog({ deletedMovieIds = [], limit = 8 }
         if ((details.runtimeMinutes || 0) < 40) {
           continue;
         }
+        // Exclude titles that have already released on OTT digital platforms
+        if (details.ottReleaseDate && details.ottReleaseDate <= today) {
+          continue;
+        }
       }
 
       const movieObj = {
@@ -317,10 +343,63 @@ export async function syncLiveTheatricalCatalog({
 
   const today = getTodayDateString();
 
-  // 1. Auto-transition any existing movies whose release date has arrived or passed to CURRENTLY_SHOWING
+  // Fetch live TMDB Now Playing (India, pages 1-2) to verify which movies are still in theaters
+  const liveNowPlayingTitles = new Set();
+  const liveNowPlayingSlugs = new Set();
+  try {
+    const [np1, np2] = await Promise.all([
+      tmdbFetch('/movie/now_playing?region=IN&page=1').catch(() => null),
+      tmdbFetch('/movie/now_playing?region=IN&page=2').catch(() => null),
+    ]);
+    [...(np1?.results || []), ...(np2?.results || [])].forEach(np => {
+      const t = (np.title || np.original_title || '').trim().toLowerCase();
+      const orig = (np.original_title || '').trim().toLowerCase();
+      if (t) {
+        liveNowPlayingTitles.add(t);
+        liveNowPlayingSlugs.add(slugify(t));
+      }
+      if (orig) {
+        liveNowPlayingTitles.add(orig);
+        liveNowPlayingSlugs.add(slugify(orig));
+      }
+      if (np.id) liveNowPlayingSlugs.add(`tmdb-${np.id}`);
+    });
+  } catch (e) {
+    console.warn('Could not fetch live now_playing verification list:', e);
+  }
+
+  // 1. Auto-transition existing movies: promote released COMING_SOON -> CURRENTLY_SHOWING,
+  //    and archive CURRENTLY_SHOWING movies that have left theaters or passed the theatrical window
   let existingChanged = false;
   const normalizedExisting = (existingMovies || []).map(m => {
-    const effStatus = getEffectiveMovieStatus(m, today);
+    let effStatus = getEffectiveMovieStatus(m, today);
+
+    // If still marked CURRENTLY_SHOWING and has no admin-assigned local theaters,
+    // verify against live TMDB now_playing once past the initial 14-day release window
+    if (effStatus === 'CURRENTLY_SHOWING' && liveNowPlayingTitles.size > 0) {
+      const hasTheaters = Array.isArray(m.theaters) && m.theaters.length > 0;
+      const isAutoManaged = Boolean(m.isAutoImported || (!hasTheaters && m.posterSource === 'TMDB / Official'));
+      if (isAutoManaged && !hasTheaters) {
+        const rawDate = (m.releaseDate || m.release_date || '').toString().trim();
+        const dateMatch = rawDate.match(/^\d{4}-\d{2}-\d{2}/);
+        if (dateMatch) {
+          const daysSinceRelease = (new Date(`${today}T00:00:00Z`).getTime() - new Date(`${dateMatch[0]}T00:00:00Z`).getTime()) / (1000 * 60 * 60 * 24);
+          const titleLower = (m.title || '').trim().toLowerCase();
+          const origLower = (m.originalTitle || '').trim().toLowerCase();
+          const idLower = (m.id || '').toLowerCase();
+          const stillInTheaters =
+            liveNowPlayingTitles.has(titleLower) ||
+            (origLower && liveNowPlayingTitles.has(origLower)) ||
+            liveNowPlayingSlugs.has(idLower) ||
+            liveNowPlayingSlugs.has(slugify(titleLower));
+
+          if (daysSinceRelease > 14 && !stillInTheaters) {
+            effStatus = 'ARCHIVED';
+          }
+        }
+      }
+    }
+
     if (m.status !== effStatus) {
       existingChanged = true;
       const updated = { ...m, status: effStatus };
