@@ -976,8 +976,8 @@ export default function MovieDetailPage() {
                   </div>
                 </div>
 
-                {/* Date & Time Filters for Live Showtimes */}
-                {localTheaters.length > 0 && (
+                {/* Date & Time Filters for Verified Showtimes */}
+                {localTheaters.some(t => getTheaterShowtimesForMovie(movie, t, selectedShowDate).length > 0) && (
                   <div style={{ marginBottom: 20, display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 4 }}>
                       {showtimeDates.map(d => {
@@ -1143,20 +1143,22 @@ export default function MovieDetailPage() {
                             </div>
                           )}
 
-                          {/* Live Showtimes */}
-                          <div onClick={e => e.stopPropagation()} style={{ paddingTop: 4 }}>
-                            <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 6 }}>
-                              Showtimes
+                          {/* Verified Showtimes (only when configured) */}
+                          {theaterShows.length > 0 && (
+                            <div onClick={e => e.stopPropagation()} style={{ paddingTop: 4 }}>
+                              <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 6 }}>
+                                Showtimes
+                              </div>
+                              <ShowtimeChips
+                                showtimes={theaterShows}
+                                movie={movie}
+                                theater={t}
+                                cityId={currentCity?.id}
+                                hidePast={selectedShowDate === showtimeDates[0]?.iso}
+                                compact
+                              />
                             </div>
-                            <ShowtimeChips
-                              showtimes={theaterShows}
-                              movie={movie}
-                              theater={t}
-                              cityId={currentCity?.id}
-                              hidePast={selectedShowDate === showtimeDates[0]?.iso}
-                              compact
-                            />
-                          </div>
+                          )}
 
                           {/* Action Buttons: Book on BMS & District & View Specs */}
                           <div style={{

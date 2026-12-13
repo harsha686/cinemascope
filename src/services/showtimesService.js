@@ -1,21 +1,6 @@
 import { getEffectiveMovieStatus, getTodayDateString } from './movieCatalogService';
 
 /**
- * Standard Indian multiplex/single-screen showtime slots (24h format)
- */
-const STANDARD_SLOTS = [
-  '10:15',
-  '11:30',
-  '13:20',
-  '14:45',
-  '16:30',
-  '18:10',
-  '19:45',
-  '21:30',
-  '22:45',
-];
-
-/**
  * Format 24h "HH:MM" into "10:15 AM"
  */
 export function formatTime12h(time24) {
@@ -110,22 +95,8 @@ export function getBookingUrls(movieTitle, cityId, theaterName = '') {
 }
 
 /**
- * Deterministic hash helper
- */
-function stableHash(str) {
-  let hash = 0;
-  const s = String(str || '');
-  for (let i = 0; i < s.length; i++) {
-    hash = ((hash << 5) - hash) + s.charCodeAt(i);
-    hash |= 0;
-  }
-  return Math.abs(hash);
-}
-
-/**
- * Returns live showtimes for a given movie + theater + date.
- * Uses Admin-configured movie.showtimes[theater.id] if present; otherwise maps
- * realistic showtimes onto the theater's actual screens.
+ * Returns verified showtimes for a given movie + theater + date from movie.showtimes[theater.id].
+ * Never fabricates placeholder showtimes when none are configured.
  */
 export function getTheaterShowtimesForMovie(movie, theater, dateIso = getTodayDateString(), now = new Date()) {
   if (!movie || !theater) return [];
@@ -134,70 +105,36 @@ export function getTheaterShowtimesForMovie(movie, theater, dateIso = getTodayDa
     ? theater.screens
     : [{ id: 'screen-1', name: 'Screen 1', aspectRatio: '2.39:1', formatName: '2D Digital', dolbyAtmos: false }];
 
-  // 1. Check for Admin-configured showtimes on movie.showtimes[theater.id]
   const customSlots = movie.showtimes?.[theater.id];
-  if (Array.isArray(customSlots) && customSlots.length > 0) {
-    return customSlots
-      .map((slot, idx) => {
-        const time24 = typeof slot === 'string' ? slot : (slot.time || '18:00');
-        const screen = screens.find(s => s.id === slot.screenId) || screens[idx % screens.length];
-        const status = getShowStatus(dateIso, time24, now);
-        return {
-          id: `${theater.id}-${movie.id}-${dateIso}-${time24}-${idx}`,
-          time24,
-          time12: formatTime12h(time24),
-          bucket: getTimeBucket(time24),
-          status,
-          screenId: screen.id,
-          screenName: screen.name,
-          aspectRatio: screen.aspectRatio || '2.39:1',
-          formatName: slot.format || screen.formatName || '2D Digital',
-          dolbyAtmos: Boolean(screen.dolbyAtmos),
-          isLaser: Boolean(screen.projection?.toLowerCase().includes('laser')),
-          isImax: Boolean(screen.formatName?.toLowerCase().includes('imax') || theater.name?.toLowerCase().includes('imax')),
-          is4dx: Boolean(screen.formatName?.toLowerCase().includes('4dx') || theater.features?.some(f => f.toLowerCase().includes('4dx'))),
-          capacity: screen.capacity || null,
-          language: movie.language || 'Telugu',
-          isVerified: true,
-        };
-      })
-      .sort((a, b) => a.time24.localeCompare(b.time24));
+  if (!Array.isArray(customSlots) || customSlots.length === 0) {
+    return [];
   }
 
-  // 2. Deterministic schedule mapped to the theater's real screens
-  const seed = stableHash(`${movie.id}|${theater.id}|${dateIso}`);
-  const showCount = theater.type === 'multiplex' ? (4 + (seed % 3)) : (3 + (seed % 2));
-  const pickedTimes = [];
-  const pool = [...STANDARD_SLOTS];
-
-  for (let i = 0; i < showCount && pool.length > 0; i++) {
-    const idx = (seed + i * 2) % pool.length;
-    pickedTimes.push(pool.splice(idx, 1)[0]);
-  }
-  pickedTimes.sort();
-
-  return pickedTimes.map((time24, idx) => {
-    const screen = screens[(seed + idx) % screens.length];
-    const status = getShowStatus(dateIso, time24, now);
-    return {
-      id: `${theater.id}-${movie.id}-${dateIso}-${time24}`,
-      time24,
-      time12: formatTime12h(time24),
-      bucket: getTimeBucket(time24),
-      status,
-      screenId: screen.id,
-      screenName: screen.name,
-      aspectRatio: screen.aspectRatio || '2.39:1',
-      formatName: screen.formatName || '2D Digital',
-      dolbyAtmos: Boolean(screen.dolbyAtmos),
-      isLaser: Boolean(screen.projection?.toLowerCase().includes('laser')),
-      isImax: Boolean(screen.formatName?.toLowerCase().includes('imax') || theater.name?.toLowerCase().includes('imax')),
-      is4dx: Boolean(screen.formatName?.toLowerCase().includes('4dx') || theater.features?.some(f => f.toLowerCase().includes('4dx'))),
-      capacity: screen.capacity || null,
-      language: movie.language || 'Telugu',
-      isVerified: false,
-    };
-  });
+  return customSlots
+    .map((slot, idx) => {
+      const time24 = typeof slot === 'string' ? slot : (slot.time || '18:00');
+      const screen = screens.find(s => s.id === slot.screenId) || screens[idx % screens.length];
+      const status = getShowStatus(dateIso, time24, now);
+      return {
+        id: `${theater.id}-${movie.id}-${dateIso}-${time24}-${idx}`,
+        time24,
+        time12: formatTime12h(time24),
+        bucket: getTimeBucket(time24),
+        status,
+        screenId: screen.id,
+        screenName: screen.name,
+        aspectRatio: screen.aspectRatio || '2.39:1',
+        formatName: slot.format || screen.formatName || '2D Digital',
+        dolbyAtmos: Boolean(screen.dolbyAtmos),
+        isLaser: Boolean(screen.projection?.toLowerCase().includes('laser')),
+        isImax: Boolean(screen.formatName?.toLowerCase().includes('imax') || theater.name?.toLowerCase().includes('imax')),
+        is4dx: Boolean(screen.formatName?.toLowerCase().includes('4dx') || theater.features?.some(f => f.toLowerCase().includes('4dx'))),
+        capacity: screen.capacity || null,
+        language: movie.language || 'Telugu',
+        isVerified: true,
+      };
+    })
+    .sort((a, b) => a.time24.localeCompare(b.time24));
 }
 
 /**
@@ -214,28 +151,21 @@ export function getCityNowPlayingMovies(movies = [], cityId) {
 }
 
 /**
- * Returns movies currently playing at a specific theater:
- * - If a CURRENTLY_SHOWING movie has explicit theater assignments, include it only if theater.id is listed.
- * - If a CURRENTLY_SHOWING movie in this city has no explicit theater list yet, include it as playing in the city.
+ * Returns movies explicitly assigned to a specific theater
  */
 export function getMoviesPlayingAtTheater(movies = [], theater) {
   if (!theater) return [];
   const cityMovies = getCityNowPlayingMovies(movies, theater.cityId);
-  return cityMovies.filter(m => {
-    if (Array.isArray(m.theaters) && m.theaters.length > 0) {
-      return m.theaters.includes(theater.id);
-    }
-    return true;
-  });
+  return cityMovies.filter(m => Array.isArray(m.theaters) && m.theaters.includes(theater.id));
 }
 
 /**
- * Returns theaters in a city where a CURRENTLY_SHOWING movie is playing
+ * Returns theaters in a city explicitly assigned to a CURRENTLY_SHOWING movie
  */
 export function getTheatersForMovieInCity(movie, cityTheaters = []) {
   if (!movie || !Array.isArray(cityTheaters)) return [];
   if (Array.isArray(movie.theaters) && movie.theaters.length > 0) {
     return cityTheaters.filter(t => movie.theaters.includes(t.id));
   }
-  return cityTheaters;
+  return [];
 }

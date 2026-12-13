@@ -89,12 +89,11 @@ export default function ShowtimesPage() {
             if (!movieMatch && !theaterMatch) return null;
             const rawShows = getTheaterShowtimesForMovie(movie, theater, selectedDate, now);
             const shows = filterShowtimes(rawShows, theater);
-            if (shows.length === 0) return null;
             return { theater, shows };
           })
           .filter(Boolean);
 
-        if (theatersForMovie.length === 0) return null;
+        if (!movieMatch && theatersForMovie.length === 0) return null;
         return { movie, theaterEntries: theatersForMovie };
       })
       .filter(Boolean);
@@ -414,40 +413,52 @@ export default function ShowtimesPage() {
 
                     {/* Theater Rows */}
                     <div style={{ display: 'flex', flexDirection: 'column' }}>
-                      {theaterEntries.map(({ theater, shows }, idx) => (
-                        <div
-                          key={theater.id}
-                          style={{
-                            padding: '16px 20px',
-                            borderTop: idx > 0 ? '1px solid var(--border-subtle)' : 'none',
-                            display: 'grid',
-                            gridTemplateColumns: 'minmax(220px, 280px) 1fr',
-                            gap: 16,
-                            alignItems: 'center',
-                          }}
-                        >
-                          <div>
-                            <div
-                              onClick={() => navigate(`/theater/${theater.id}`)}
-                              style={{ fontWeight: 600, fontSize: 14, color: 'var(--text-primary)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                            >
-                              {theater.name} <ChevronRight size={13} color="var(--gold)" />
-                            </div>
-                            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
-                              {theater.area} · {(theater.features || []).slice(0, 2).join(' · ')}
-                            </div>
-                          </div>
-
-                          <ShowtimeChips
-                            showtimes={shows}
-                            movie={movie}
-                            theater={theater}
-                            cityId={activeCity?.id}
-                            hidePast={hidePast}
-                            compact
-                          />
+                      {theaterEntries.length === 0 ? (
+                        <div style={{ padding: '14px 20px', fontSize: 12, color: 'var(--text-muted)' }}>
+                          Local theater showtimes are not yet configured for {activeCity?.name}. Use BookMyShow or District above for live seat availability.
                         </div>
-                      ))}
+                      ) : (
+                        theaterEntries.map(({ theater, shows }, idx) => (
+                          <div
+                            key={theater.id}
+                            style={{
+                              padding: '16px 20px',
+                              borderTop: idx > 0 ? '1px solid var(--border-subtle)' : 'none',
+                              display: 'grid',
+                              gridTemplateColumns: 'minmax(220px, 280px) 1fr',
+                              gap: 16,
+                              alignItems: 'center',
+                            }}
+                          >
+                            <div>
+                              <div
+                                onClick={() => navigate(`/theater/${theater.id}`)}
+                                style={{ fontWeight: 600, fontSize: 14, color: 'var(--text-primary)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                              >
+                                {theater.name} <ChevronRight size={13} color="var(--gold)" />
+                              </div>
+                              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                                {theater.area} · {(theater.features || []).slice(0, 2).join(' · ')}
+                              </div>
+                            </div>
+
+                            {shows.length > 0 ? (
+                              <ShowtimeChips
+                                showtimes={shows}
+                                movie={movie}
+                                theater={theater}
+                                cityId={activeCity?.id}
+                                hidePast={hidePast}
+                                compact
+                              />
+                            ) : (
+                              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                                Check BookMyShow / District for today&apos;s show timings at this theater.
+                              </div>
+                            )}
+                          </div>
+                        ))
+                      )}
                     </div>
                   </div>
                 );
