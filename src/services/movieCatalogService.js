@@ -179,7 +179,7 @@ export function assignDiverseTheatersForMovie(movieIdentifier) {
 /**
  * Fetch top recent and upcoming Indian theatrical releases from TMDB
  */
-export async function fetchLiveIndianCatalog({ deletedMovieIds = [], limit = 8 } = {}) {
+export async function fetchLiveIndianCatalog({ deletedMovieIds = [], limit = 30 } = {}) {
   const deletedSet = new Set((deletedMovieIds || []).map(id => String(id).toLowerCase()));
   const today = new Date().toISOString().split('T')[0];
   const dPast = new Date();
@@ -194,9 +194,23 @@ export async function fetchLiveIndianCatalog({ deletedMovieIds = [], limit = 8 }
   const seenTmdbIds = new Set();
 
   try {
-    // 1. Fetch Indian releases in Telugu, Tamil, Hindi, Malayalam, Kannada with verified vote threshold
+    // 1. Fetch Now Playing in Indian theaters (pages 1 & 2) — includes all languages (Telugu, Hindi, Tamil, English, etc.)
+    const [nowPlayingP1, nowPlayingP2] = await Promise.all([
+      tmdbFetch(`/movie/now_playing?region=IN&page=1`).catch(() => ({ results: [] })),
+      tmdbFetch(`/movie/now_playing?region=IN&page=2`).catch(() => ({ results: [] })),
+    ]);
+    [...(nowPlayingP1.results || []), ...(nowPlayingP2.results || [])].forEach(m => {
+      if (m.id && m.poster_path && (m.title || m.original_title)) {
+        if (!seenTmdbIds.has(m.id)) {
+          seenTmdbIds.add(m.id);
+          discoveredCandidates.push({ ...m, isUpcoming: false, fromNowPlaying: true });
+        }
+      }
+    });
+
+    // 2. Supplement with recent Indian releases in Telugu, Tamil, Hindi, Malayalam, Kannada
     const indianNowPlaying = await tmdbFetch(
-      `/discover/movie?region=IN&sort_by=popularity.desc&primary_release_date.gte=${gteDate}&primary_release_date.lte=${today}&with_original_language=te|ta|hi|ml|kn&with_origin_country=IN&include_adult=false&vote_count.gte=15&page=1`
+      `/discover/movie?region=IN&sort_by=popularity.desc&primary_release_date.gte=${gteDate}&primary_release_date.lte=${today}&with_original_language=te|ta|hi|ml|kn&with_origin_country=IN&include_adult=false&page=1`
     );
 
     (indianNowPlaying.results || []).forEach(m => {
@@ -208,20 +222,9 @@ export async function fetchLiveIndianCatalog({ deletedMovieIds = [], limit = 8 }
       }
     });
 
-    // 2. Fetch Now Playing in Indian theaters with verified vote threshold
-    const nowPlayingAll = await tmdbFetch(`/movie/now_playing?region=IN&page=1`);
-    (nowPlayingAll.results || []).forEach(m => {
-      if (m.id && m.poster_path && (m.title || m.original_title) && (m.vote_count || 0) >= 15) {
-        if (!seenTmdbIds.has(m.id)) {
-          seenTmdbIds.add(m.id);
-          discoveredCandidates.push({ ...m, isUpcoming: false });
-        }
-      }
-    });
-
-    // 3. Fetch upcoming Indian movies for Coming Soon tab
+    // 3. Fetch upcoming Indian & global theatrical movies for Coming Soon tab
     const indianUpcoming = await tmdbFetch(
-      `/discover/movie?region=IN&sort_by=popularity.desc&primary_release_date.gte=${today}&primary_release_date.lte=${lteDateFuture}&with_original_language=te|ta|hi|ml|kn&with_origin_country=IN&include_adult=false&page=1`
+      `/discover/movie?region=IN&sort_by=popularity.desc&primary_release_date.gte=${today}&primary_release_date.lte=${lteDateFuture}&with_original_language=te|ta|hi|ml|kn|en&include_adult=false&page=1`
     );
     (indianUpcoming.results || []).forEach(m => {
       if (m.id && m.poster_path && (m.title || m.original_title)) {
@@ -260,18 +263,14 @@ export async function fetchLiveIndianCatalog({ deletedMovieIds = [], limit = 8 }
 
       const isUpcoming = Boolean(item.isUpcoming || (details.releaseDate && details.releaseDate > today));
 
-      // STRICT FILTERING: Prevent unreleased, fake, or non-theatrical titles from entering Now Showing
+      // STRICT FILTERING: Prevent unreleased, short-film, or OTT-only titles from entering Now Showing
       if (!isUpcoming) {
         // Must be officially released in TMDB
         if (details.tmdbStatus && details.tmdbStatus !== 'Released') {
           continue;
         }
-        // Must have verified minimum votes to avoid speculative fan-made pages
-        if ((details.voteCount || 0) < 10) {
-          continue;
-        }
-        // Must have a valid theatrical duration (> 40 minutes)
-        if ((details.runtimeMinutes || 0) < 40) {
+        // Exclude short films when runtime is reported (< 40 mins), while allowing new regional entries with missing runtime
+        if (details.runtimeMinutes && details.runtimeMinutes > 0 && details.runtimeMinutes < 40) {
           continue;
         }
         // Exclude titles that have already released on OTT digital platforms
@@ -299,7 +298,7 @@ export async function fetchLiveIndianCatalog({ deletedMovieIds = [], limit = 8 }
         trailerUrl: details.trailerUrl || '',
         aspectRatio: '2.39:1',
         status: isUpcoming ? 'COMING_SOON' : 'CURRENTLY_SHOWING',
-        cities: ['visakhapatnam'],
+        cities: ['visakhapatnam', 'hyderabad', 'vijayawada', 'bengaluru'],
         theaters: [], // Theaters are strictly assigned by Admin in Admin Dashboard, never auto-fabricated
         ottPlatform: details.ottPlatform || '',
         ottReleaseDate: details.ottReleaseDate || '',
@@ -419,7 +418,7 @@ export async function syncLiveTheatricalCatalog({
 
   const fetched = await fetchLiveIndianCatalog({
     deletedMovieIds,
-    limit: 10,
+    limit: 30,
   });
 
   if (!fetched || fetched.length === 0) {
