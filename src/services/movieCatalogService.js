@@ -83,8 +83,8 @@ export function getEffectiveMovieStatus(movie, today = getTodayDateString()) {
     const ottMatch = rawOttDate.match(/^\d{4}-\d{2}-\d{2}/);
     const ottDateStr = ottMatch ? ottMatch[0] : '';
 
-    // If OTT release has arrived and no local theaters are assigned, it is no longer in theaters
-    if (ottDateStr && ottDateStr <= today && !hasTheaters) {
+    // If OTT release has arrived, the movie is no longer theatrical-only -> archive from Currently Showing
+    if (ottDateStr && ottDateStr <= today) {
       return 'ARCHIVED';
     }
 
@@ -92,9 +92,9 @@ export function getEffectiveMovieStatus(movie, today = getTodayDateString()) {
     const todayMs = new Date(`${today}T00:00:00Z`).getTime();
     const daysSinceRelease = (todayMs - releaseMs) / (1000 * 60 * 60 * 24);
 
-    // Auto-imported / un-theatered movies expire from Now Showing after 45 days;
-    // theater-assigned movies expire after 75 days
-    const maxTheatricalDays = hasTheaters ? 75 : 45;
+    // Expire from Now Showing once theatrical run ends (35 days default, 45 days if local theaters assigned),
+    // regardless of rating/top-ranked status
+    const maxTheatricalDays = hasTheaters ? 45 : 35;
     if (!isNaN(daysSinceRelease) && daysSinceRelease > maxTheatricalDays) {
       return 'ARCHIVED';
     }
@@ -333,9 +333,9 @@ export async function syncLiveTheatricalCatalog({
     const lastSync = localStorage.getItem(LAST_SYNC_KEY);
     if (lastSync) {
       const elapsedMs = Date.now() - new Date(lastSync).getTime();
-      const twentyFourHours = 24 * 60 * 60 * 1000;
-      // If synced in the last 24h and we already have at least 6 movies, skip
-      if (elapsedMs < twentyFourHours && (existingMovies || []).length >= 6) {
+      const sixHours = 6 * 60 * 60 * 1000;
+      // If synced in the last 6h and we already have at least 6 movies, skip
+      if (elapsedMs < sixHours && (existingMovies || []).length >= 6) {
         return { success: false, skipped: true, reason: 'Catalog was already updated recently.' };
       }
     }
@@ -374,28 +374,24 @@ export async function syncLiveTheatricalCatalog({
   const normalizedExisting = (existingMovies || []).map(m => {
     let effStatus = getEffectiveMovieStatus(m, today);
 
-    // If still marked CURRENTLY_SHOWING and has no admin-assigned local theaters,
-    // verify against live TMDB now_playing once past the initial 14-day release window
+    // Verify ALL CURRENTLY_SHOWING movies (even top-rated or theater-assigned ones) against live TMDB now_playing
+    // once past the initial 14-day release window
     if (effStatus === 'CURRENTLY_SHOWING' && liveNowPlayingTitles.size > 0) {
-      const hasTheaters = Array.isArray(m.theaters) && m.theaters.length > 0;
-      const isAutoManaged = Boolean(m.isAutoImported || (!hasTheaters && m.posterSource === 'TMDB / Official'));
-      if (isAutoManaged && !hasTheaters) {
-        const rawDate = (m.releaseDate || m.release_date || '').toString().trim();
-        const dateMatch = rawDate.match(/^\d{4}-\d{2}-\d{2}/);
-        if (dateMatch) {
-          const daysSinceRelease = (new Date(`${today}T00:00:00Z`).getTime() - new Date(`${dateMatch[0]}T00:00:00Z`).getTime()) / (1000 * 60 * 60 * 24);
-          const titleLower = (m.title || '').trim().toLowerCase();
-          const origLower = (m.originalTitle || '').trim().toLowerCase();
-          const idLower = (m.id || '').toLowerCase();
-          const stillInTheaters =
-            liveNowPlayingTitles.has(titleLower) ||
-            (origLower && liveNowPlayingTitles.has(origLower)) ||
-            liveNowPlayingSlugs.has(idLower) ||
-            liveNowPlayingSlugs.has(slugify(titleLower));
+      const rawDate = (m.releaseDate || m.release_date || '').toString().trim();
+      const dateMatch = rawDate.match(/^\d{4}-\d{2}-\d{2}/);
+      if (dateMatch) {
+        const daysSinceRelease = (new Date(`${today}T00:00:00Z`).getTime() - new Date(`${dateMatch[0]}T00:00:00Z`).getTime()) / (1000 * 60 * 60 * 24);
+        const titleLower = (m.title || '').trim().toLowerCase();
+        const origLower = (m.originalTitle || '').trim().toLowerCase();
+        const idLower = (m.id || '').toLowerCase();
+        const stillInTheaters =
+          liveNowPlayingTitles.has(titleLower) ||
+          (origLower && liveNowPlayingTitles.has(origLower)) ||
+          liveNowPlayingSlugs.has(idLower) ||
+          liveNowPlayingSlugs.has(slugify(titleLower));
 
-          if (daysSinceRelease > 14 && !stillInTheaters) {
-            effStatus = 'ARCHIVED';
-          }
+        if (daysSinceRelease > 14 && !stillInTheaters) {
+          effStatus = 'ARCHIVED';
         }
       }
     }
