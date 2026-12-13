@@ -36,46 +36,57 @@ export default function ShowtimeChips({
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: compact ? 8 : 10 }}>
         {visibleShows.map(show => {
           const isPast = show.status === 'past';
-          const isSoon = show.status === 'starting_soon';
+          const isSoldOut = show.status === 'sold_out';
+          const isAlmostFull = show.status === 'almost_full';
+          const isFillingFast = show.status === 'filling_fast' || show.status === 'starting_soon';
+          const isDisabled = isPast || isSoldOut;
 
-          const borderColor = isPast
+          const borderColor = isDisabled
             ? 'rgba(255,255,255,0.08)'
-            : isSoon
-              ? 'rgba(251, 191, 36, 0.55)'
-              : 'rgba(74, 222, 128, 0.35)';
+            : isAlmostFull
+              ? 'rgba(248, 113, 113, 0.55)'
+              : isFillingFast
+                ? 'rgba(251, 191, 36, 0.55)'
+                : 'rgba(74, 222, 128, 0.35)';
 
-          const bgColor = isPast
+          const bgColor = isDisabled
             ? 'rgba(255,255,255,0.02)'
-            : isSoon
-              ? 'rgba(251, 191, 36, 0.08)'
-              : 'rgba(74, 222, 128, 0.06)';
+            : isAlmostFull
+              ? 'rgba(248, 113, 113, 0.08)'
+              : isFillingFast
+                ? 'rgba(251, 191, 36, 0.08)'
+                : 'rgba(74, 222, 128, 0.06)';
 
-          const timeColor = isPast
+          const timeColor = isDisabled
             ? 'var(--text-muted)'
-            : isSoon
-              ? '#fbbf24'
-              : '#4ade80';
+            : isAlmostFull
+              ? '#f87171'
+              : isFillingFast
+                ? '#fbbf24'
+                : '#4ade80';
 
-          const subTag = show.dolbyAtmos
-            ? 'ATMOS'
-            : show.isImax
-              ? 'IMAX'
-              : show.is4dx
-                ? '4DX'
-                : show.isLaser
-                  ? 'LASER'
-                  : show.aspectRatio;
+          const subTag = show.screenAttributes
+            ? show.screenAttributes
+            : show.dolbyAtmos
+              ? 'ATMOS'
+              : show.isImax
+                ? 'IMAX'
+                : show.is4dx
+                  ? '4DX'
+                  : show.isLaser
+                    ? 'LASER'
+                    : show.screenName || show.aspectRatio;
 
           return (
             <button
               key={show.id}
               type="button"
-              disabled={isPast}
+              disabled={isDisabled}
               onClick={(e) => {
                 e.stopPropagation();
-                if (!isPast) setSelectedShow(show);
+                if (!isDisabled) setSelectedShow(show);
               }}
-              title={isPast ? 'Showtime has passed' : `${show.screenName} • ${show.formatName} (${show.aspectRatio})`}
+              title={isSoldOut ? 'Sold Out' : isPast ? 'Showtime has passed' : `${show.screenName} • ${show.formatName}${show.minPrice ? ` • ₹${show.minPrice}+` : ''}`}
               style={{
                 display: 'flex',
                 flexDirection: 'column',
@@ -86,13 +97,13 @@ export default function ShowtimeChips({
                 borderRadius: 6,
                 border: `1px solid ${borderColor}`,
                 background: bgColor,
-                cursor: isPast ? 'not-allowed' : 'pointer',
-                opacity: isPast ? 0.42 : 1,
+                cursor: isDisabled ? 'not-allowed' : 'pointer',
+                opacity: isDisabled ? 0.42 : 1,
                 transition: 'all 150ms ease',
                 textAlign: 'center',
               }}
               onMouseEnter={e => {
-                if (!isPast) {
+                if (!isDisabled) {
                   e.currentTarget.style.transform = 'translateY(-1px)';
                   e.currentTarget.style.borderColor = 'var(--gold)';
                 }
@@ -113,12 +124,12 @@ export default function ShowtimeChips({
               </span>
               <span style={{
                 fontSize: 9,
-                color: isSoon ? '#fcd34d' : 'var(--text-muted)',
+                color: isAlmostFull ? '#fca5a5' : isFillingFast ? '#fcd34d' : 'var(--text-muted)',
                 letterSpacing: '0.06em',
                 textTransform: 'uppercase',
                 marginTop: 2,
               }}>
-                {isSoon ? 'Starting Soon' : subTag}
+                {isSoldOut ? 'Sold Out' : show.status === 'starting_soon' ? 'Starting Soon' : subTag}
               </span>
             </button>
           );
@@ -191,15 +202,15 @@ export default function ShowtimeChips({
                 </div>
               </div>
               <div>
-                <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Screen & Ratio</div>
+                <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Screen & Format</div>
                 <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', marginTop: 2 }}>
-                  {selectedShow.screenName} · {selectedShow.aspectRatio}
+                  {selectedShow.screenName}{selectedShow.minPrice ? ` · ₹${selectedShow.minPrice}${selectedShow.maxPrice && selectedShow.maxPrice !== selectedShow.minPrice ? `–₹${selectedShow.maxPrice}` : ''}` : ''}
                 </div>
               </div>
               <div>
                 <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Format & Audio</div>
                 <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
-                  {selectedShow.formatName}{selectedShow.dolbyAtmos ? ' · Dolby Atmos' : ''}
+                  {selectedShow.formatName}{selectedShow.dolbyAtmos && !String(selectedShow.formatName).toUpperCase().includes('ATMOS') ? ' · Dolby Atmos' : ''}
                 </div>
               </div>
               <div>
@@ -210,10 +221,30 @@ export default function ShowtimeChips({
               </div>
             </div>
 
+            {selectedShow.categories && selectedShow.categories.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 16 }}>
+                {selectedShow.categories.map((cat, idx) => (
+                  <span
+                    key={idx}
+                    style={{
+                      fontSize: 11,
+                      padding: '4px 10px',
+                      borderRadius: 6,
+                      background: 'rgba(255,255,255,0.04)',
+                      border: '1px solid var(--border-subtle)',
+                      color: cat.availability === 'sold_out' ? 'var(--text-muted)' : 'var(--text-primary)',
+                    }}
+                  >
+                    {cat.name}: <strong>₹{cat.price}</strong>
+                  </span>
+                ))}
+              </div>
+            )}
+
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ display: 'flex', gap: 10 }}>
                 <a
-                  href={bookingUrls.bookMyShowUrl}
+                  href={selectedShow.venueUrl || theater?.venueUrl || bookingUrls.bookMyShowUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   style={{

@@ -13,6 +13,7 @@ import {
   getTheaterShowtimesForMovie,
   getBookingUrls,
 } from '../services/showtimesService';
+import { fetchLiveMovieShowtimes } from '../services/seatsMovieService';
 
 const TIME_BUCKETS = [
   { id: 'all', label: 'All Times' },
@@ -47,6 +48,14 @@ export default function ShowtimesPage() {
   const [formatFilter, setFormatFilter] = useState('all');
   const [hidePast, setHidePast] = useState(true);
   const [now, setNow] = useState(() => new Date());
+  const [liveMovieVenues, setLiveMovieVenues] = useState({}); // { [movieId]: { loading, venues } }
+
+  const handleLoadLiveMovieShowtimes = async (movie) => {
+    const key = `${movie.id}|${activeCity?.id}|${selectedDate}`;
+    setLiveMovieVenues(prev => ({ ...prev, [key]: { loading: true, venues: prev[key]?.venues || [] } }));
+    const res = await fetchLiveMovieShowtimes(movie, activeCity?.id, selectedDate);
+    setLiveMovieVenues(prev => ({ ...prev, [key]: { loading: false, venues: res?.venues || [], loaded: true } }));
+  };
 
   // Refresh live clock every 60 seconds so "Starting Soon" / "Past" badges stay accurate
   useEffect(() => {
@@ -413,12 +422,68 @@ export default function ShowtimesPage() {
 
                     {/* Theater Rows */}
                     <div style={{ display: 'flex', flexDirection: 'column' }}>
-                      {theaterEntries.length === 0 ? (
-                        <div style={{ padding: '14px 20px', fontSize: 12, color: 'var(--text-muted)' }}>
-                          Local theater showtimes are not yet configured for {activeCity?.name}. Use BookMyShow or District above for live seat availability.
-                        </div>
-                      ) : (
-                        theaterEntries.map(({ theater, shows }, idx) => (
+                      {(() => {
+                        const liveKey = `${movie.id}|${activeCity?.id}|${selectedDate}`;
+                        const liveState = liveMovieVenues[liveKey];
+                        if (liveState?.venues?.length > 0) {
+                          return liveState.venues.map((v, idx) => {
+                            const shows = filterShowtimes(v.shows || [], null);
+                            if (shows.length === 0) return null;
+                            return (
+                              <div
+                                key={v.id}
+                                style={{
+                                  padding: '16px 20px',
+                                  borderTop: idx > 0 ? '1px solid var(--border-subtle)' : 'none',
+                                  display: 'grid',
+                                  gridTemplateColumns: 'minmax(220px, 280px) 1fr',
+                                  gap: 16,
+                                  alignItems: 'center',
+                                }}
+                              >
+                                <div>
+                                  <div style={{ fontWeight: 600, fontSize: 14, color: 'var(--text-primary)' }}>
+                                    {v.name}
+                                  </div>
+                                  <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                                    {v.companyCode || 'Cinema'}{v.isFnbAvailable ? ' · 🍿 F&B' : ''}
+                                  </div>
+                                </div>
+                                <ShowtimeChips
+                                  showtimes={shows}
+                                  movie={movie}
+                                  theater={{ id: v.venueCode, name: v.name, cityId: activeCity?.id, venueUrl: v.venueUrl }}
+                                  cityId={activeCity?.id}
+                                  hidePast={hidePast}
+                                  compact
+                                />
+                              </div>
+                            );
+                          });
+                        }
+
+                        if (theaterEntries.length === 0) {
+                          return (
+                            <div style={{ padding: '14px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                                {liveState?.loaded
+                                  ? `No live shows listed for ${movie.title} in ${activeCity?.name} on this date.`
+                                  : `Click to fetch live theaters & showtimes in ${activeCity?.name}.`}
+                              </span>
+                              <button
+                                type="button"
+                                className="btn btn-outline btn-sm"
+                                disabled={liveState?.loading}
+                                onClick={() => handleLoadLiveMovieShowtimes(movie)}
+                                style={{ fontSize: 11 }}
+                              >
+                                {liveState?.loading ? 'Loading live showtimes...' : 'Load Live Showtimes'}
+                              </button>
+                            </div>
+                          );
+                        }
+
+                        return theaterEntries.map(({ theater, shows }, idx) => (
                           <div
                             key={theater.id}
                             style={{
@@ -457,8 +522,8 @@ export default function ShowtimesPage() {
                               </div>
                             )}
                           </div>
-                        ))
-                      )}
+                        ));
+                      })()}
                     </div>
                   </div>
                 );

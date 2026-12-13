@@ -25,6 +25,7 @@ import {
   getTheaterShowtimesForMovie,
   getBookingUrls,
 } from '../services/showtimesService';
+import { fetchLiveMovieShowtimes } from '../services/seatsMovieService';
 
 // Helper to construct real BookMyShow ticket search URL
 const getBookMyShowUrl = (movieTitle, cityId = 'visakhapatnam', theaterName = '') => {
@@ -293,6 +294,32 @@ export default function MovieDetailPage() {
   const showtimeDates = useMemo(() => getShowtimeDates(7), []);
   const [selectedShowDate, setSelectedShowDate] = useState(showtimeDates[0]?.iso || '');
   const [showTimeFilter, setShowTimeFilter] = useState('all');
+  const [liveSeatsData, setLiveSeatsData] = useState({ loading: false, venues: [], fetchedAt: null });
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!isNowShowing || !movie?.title || !currentCity?.id) {
+      setLiveSeatsData({ loading: false, venues: [], fetchedAt: null });
+      return;
+    }
+    setLiveSeatsData(prev => ({ ...prev, loading: true }));
+    fetchLiveMovieShowtimes(movie, currentCity.id, selectedShowDate)
+      .then(res => {
+        if (!cancelled) {
+          setLiveSeatsData({
+            loading: false,
+            venues: res?.venues || [],
+            fetchedAt: res?.fetchedAt || null,
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setLiveSeatsData({ loading: false, venues: [], fetchedAt: null });
+        }
+      });
+    return () => { cancelled = true; };
+  }, [isNowShowing, movie?.id, movie?.title, currentCity?.id, selectedShowDate]);
 
   const localTheaters = useMemo(() => {
     if (!currentCity || !movie || isTmdbMovie || isOldMovie) return [];
@@ -976,8 +1003,8 @@ export default function MovieDetailPage() {
                   </div>
                 </div>
 
-                {/* Date & Time Filters for Verified Showtimes */}
-                {localTheaters.some(t => getTheaterShowtimesForMovie(movie, t, selectedShowDate).length > 0) && (
+                {/* Date & Time Filters for Live / Verified Showtimes */}
+                {(liveSeatsData.venues.length > 0 || localTheaters.some(t => getTheaterShowtimesForMovie(movie, t, selectedShowDate).length > 0)) && (
                   <div style={{ marginBottom: 20, display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 4 }}>
                       {showtimeDates.map(d => {
@@ -1032,8 +1059,100 @@ export default function MovieDetailPage() {
                   </div>
                 )}
 
-                {/* Confirmed Theaters List */}
-                {localTheaters.length > 0 ? (
+                {/* Live seats.movie Venues List OR Confirmed Local Theaters List */}
+                {liveSeatsData.loading && liveSeatsData.venues.length === 0 ? (
+                  <div style={{ padding: '36px 24px', textAlign: 'center', background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 8 }}>
+                    <div style={{ fontSize: 14, color: 'var(--gold)', marginBottom: 6 }}>Fetching live theaters & showtimes in {currentCity?.name}...</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Syncing real-time schedules and seat availability</div>
+                  </div>
+                ) : liveSeatsData.venues.length > 0 ? (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))', gap: 16 }}>
+                    {liveSeatsData.venues.map(v => {
+                      const filteredShows = (v.shows || []).filter(s => {
+                        if (showTimeFilter === 'starting_soon') return s.status === 'starting_soon' || s.status === 'filling_fast';
+                        if (['morning', 'afternoon', 'evening', 'night'].includes(showTimeFilter)) return s.bucket === showTimeFilter;
+                        return true;
+                      });
+                      return (
+                        <div
+                          key={v.id}
+                          style={{
+                            background: 'linear-gradient(135deg, rgba(220,182,91,0.08) 0%, rgba(20,17,13,0.95) 100%)',
+                            border: '1px solid var(--border-subtle)',
+                            borderRadius: 8,
+                            padding: '20px 22px',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 12,
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                            <div>
+                              <div style={{ fontSize: 11, fontFamily: 'var(--font-serif)', color: 'var(--gold)', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: 2 }}>
+                                {v.companyCode || 'Cinema'}
+                              </div>
+                              <h4 style={{ fontFamily: 'var(--font-serif)', fontSize: 16, color: 'var(--text-primary)', margin: 0, fontWeight: 700 }}>
+                                {v.name}
+                              </h4>
+                              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
+                                {v.isFnbAvailable ? '🍿 Food & Beverages' : ''}
+                                {v.info?.length > 0 ? `${v.isFnbAvailable ? ' · ' : ''}${v.info.join(' · ')}` : ''}
+                              </div>
+                            </div>
+                            <span className="badge badge-gold" style={{ fontSize: 10, flexShrink: 0 }}>
+                              {v.shows.length} {v.shows.length === 1 ? 'Show' : 'Shows'}
+                            </span>
+                          </div>
+
+                          <ShowtimeChips
+                            showtimes={filteredShows}
+                            movie={movie}
+                            theater={{ id: v.venueCode, name: v.name, cityId: currentCity?.id, venueUrl: v.venueUrl }}
+                            cityId={currentCity?.id}
+                            hidePast={selectedShowDate === showtimeDates[0]?.iso}
+                            compact
+                          />
+
+                          <div style={{
+                            marginTop: 'auto',
+                            paddingTop: 12,
+                            borderTop: '1px solid rgba(255,255,255,0.06)',
+                            display: 'flex',
+                            gap: 8,
+                            flexWrap: 'wrap',
+                          }}>
+                            <a
+                              href={v.venueUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{
+                                display: 'inline-flex', alignItems: 'center', gap: 5,
+                                fontSize: 11, fontWeight: 600, color: '#ffffff',
+                                background: 'rgba(220, 53, 69, 0.88)', padding: '5px 10px',
+                                borderRadius: 4, textDecoration: 'none',
+                              }}
+                            >
+                              <Ticket size={12} /> <span>BookMyShow ↗</span>
+                            </a>
+                            <a
+                              href={v.districtUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{
+                                display: 'inline-flex', alignItems: 'center', gap: 4,
+                                fontSize: 11, fontWeight: 600, color: '#e9d5ff',
+                                background: 'rgba(139, 92, 246, 0.22)', border: '1px solid rgba(139, 92, 246, 0.45)',
+                                padding: '5px 10px', borderRadius: 4, textDecoration: 'none',
+                              }}
+                            >
+                              <span>District ↗</span>
+                            </a>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : localTheaters.length > 0 ? (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))', gap: 16 }}>
                     {localTheaters.map(t => {
                       const primaryScreen = (t.screens && t.screens.length > 0)
