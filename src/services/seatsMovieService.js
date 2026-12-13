@@ -188,9 +188,15 @@ export async function fetchLiveMovieShowtimes(movie, cityId, dateIso = getTodayD
       };
     });
 
+    const rawNextDate = json?.data?.next_available_date || '';
+    const nextAvailableDate = /^\d{8}$/.test(rawNextDate)
+      ? `${rawNextDate.slice(0, 4)}-${rawNextDate.slice(4, 6)}-${rawNextDate.slice(6, 8)}`
+      : ( /^\d{4}-\d{2}-\d{2}$/.test(rawNextDate) ? rawNextDate : null );
+
     const result = {
       event,
       venues,
+      nextAvailableDate,
       meta: json?.meta || null,
       fetchedAt: json?.meta?.fetched_at || new Date().toISOString(),
     };
@@ -198,6 +204,45 @@ export async function fetchLiveMovieShowtimes(movie, cityId, dateIso = getTodayD
     return result;
   } catch (err) {
     console.warn('fetchLiveMovieShowtimes failed:', err);
-    return { event, venues: [], meta: null };
+    return { event, venues: [], nextAvailableDate: null, meta: null };
   }
+}
+
+/**
+ * Fetch live movies AND their real-time theater showtimes for a city + date in parallel.
+ * Used by ShowtimesPage so every movie displays its own distinct live theaters & timings.
+ */
+export async function fetchLiveCityShowtimesBundle(cityId, dateIso = getTodayDateString(), maxMovies = 12) {
+  const events = await fetchSeatsMoviesByCity(cityId);
+  if (!events || events.length === 0) return { movies: [], fetchedAt: null };
+
+  const targetEvents = events.slice(0, maxMovies);
+  const results = await Promise.all(
+    targetEvents.map(async (ev) => {
+      const pseudoMovie = {
+        id: ev.slug || ev.event_code,
+        title: ev.title,
+        language: ev.primary_language || (ev.languages?.[0]) || 'Telugu',
+        posterUrl: ev.poster_url || '',
+        backdropUrl: ev.landscape_url || '',
+        certificate: ev.certificate || '',
+        genres: ev.genres || [],
+        runtime: ev.runtime_minutes ? `${Math.floor(ev.runtime_minutes / 60)}h ${ev.runtime_minutes % 60}m` : '',
+        releaseDate: ev.release_date || '',
+      };
+      const showRes = await fetchLiveMovieShowtimes(pseudoMovie, cityId, dateIso);
+      return {
+        movie: pseudoMovie,
+        event: ev,
+        venues: showRes?.venues || [],
+        nextAvailableDate: showRes?.nextAvailableDate || null,
+      };
+    })
+  );
+
+  return {
+    movies: results,
+    allEvents: events,
+    fetchedAt: new Date().toISOString(),
+  };
 }

@@ -13,7 +13,7 @@ import {
   getTheaterShowtimesForMovie,
   getBookingUrls,
 } from '../services/showtimesService';
-import { fetchLiveMovieShowtimes } from '../services/seatsMovieService';
+import { fetchLiveMovieShowtimes, fetchLiveCityShowtimesBundle } from '../services/seatsMovieService';
 
 const TIME_BUCKETS = [
   { id: 'all', label: 'All Times' },
@@ -48,7 +48,35 @@ export default function ShowtimesPage() {
   const [formatFilter, setFormatFilter] = useState('all');
   const [hidePast, setHidePast] = useState(true);
   const [now, setNow] = useState(() => new Date());
-  const [liveMovieVenues, setLiveMovieVenues] = useState({}); // { [movieId]: { loading, venues } }
+  const [liveMovieVenues, setLiveMovieVenues] = useState({}); // { [key]: { loading, venues } }
+  const [cityBundle, setCityBundle] = useState({ loading: false, movies: [], allEvents: [] });
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!activeCity?.id || !selectedDate) return;
+    setCityBundle(prev => ({ ...prev, loading: true }));
+    fetchLiveCityShowtimesBundle(activeCity.id, selectedDate, 12)
+      .then(res => {
+        if (!cancelled) {
+          setCityBundle({
+            loading: false,
+            movies: res?.movies || [],
+            allEvents: res?.allEvents || [],
+          });
+          // Seed liveMovieVenues map so individual movie cards & By Theater have instant data
+          const seeded = {};
+          (res?.movies || []).forEach(entry => {
+            const key = `${entry.movie.id}|${activeCity.id}|${selectedDate}`;
+            seeded[key] = { loading: false, venues: entry.venues || [], loaded: true };
+          });
+          setLiveMovieVenues(prev => ({ ...prev, ...seeded }));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setCityBundle({ loading: false, movies: [], allEvents: [] });
+      });
+    return () => { cancelled = true; };
+  }, [activeCity?.id, selectedDate]);
 
   const handleLoadLiveMovieShowtimes = async (movie) => {
     const key = `${movie.id}|${activeCity?.id}|${selectedDate}`;
@@ -89,6 +117,31 @@ export default function ShowtimesPage() {
 
   const byMovieData = useMemo(() => {
     const q = search.trim().toLowerCase();
+    // Prefer live seats.movie city bundle when loaded; merge any local catalog movies not in live list
+    const liveEntries = (cityBundle.movies || []).map(entry => {
+      const m = entry.movie;
+      const movieMatch = !q || m.title.toLowerCase().includes(q) || (m.language || '').toLowerCase().includes(q);
+      const venuesFiltered = (entry.venues || [])
+        .map(v => {
+          const theaterMatch = !q || v.name.toLowerCase().includes(q);
+          if (!movieMatch && !theaterMatch) return null;
+          const shows = filterShowtimes(v.shows || [], null);
+          if (shows.length === 0) return null;
+          return {
+            theater: { id: v.venueCode, name: v.name, area: v.companyCode || '', features: [], venueUrl: v.venueUrl, companyCode: v.companyCode, isFnbAvailable: v.isFnbAvailable },
+            shows,
+          };
+        })
+        .filter(Boolean);
+
+      if (!movieMatch && venuesFiltered.length === 0) return null;
+      return { movie: m, theaterEntries: venuesFiltered, isLive: true };
+    }).filter(Boolean);
+
+    if (liveEntries.length > 0) {
+      return liveEntries;
+    }
+
     return cityMovies
       .map(movie => {
         const movieMatch = !q || movie.title.toLowerCase().includes(q) || (movie.language || '').toLowerCase().includes(q);
@@ -106,10 +159,42 @@ export default function ShowtimesPage() {
         return { movie, theaterEntries: theatersForMovie };
       })
       .filter(Boolean);
-  }, [cityMovies, cityTheaters, selectedDate, now, search, timeFilter, formatFilter, hidePast]);
+  }, [cityBundle.movies, cityMovies, cityTheaters, selectedDate, now, search, timeFilter, formatFilter, hidePast]);
 
   const byTheaterData = useMemo(() => {
     const q = search.trim().toLowerCase();
+    // Aggregate live venues across all movies in cityBundle
+    if (cityBundle.movies && cityBundle.movies.length > 0) {
+      const venueMap = new Map();
+      cityBundle.movies.forEach(entry => {
+        const m = entry.movie;
+        const movieMatch = !q || m.title.toLowerCase().includes(q) || (m.language || '').toLowerCase().includes(q);
+        (entry.venues || []).forEach(v => {
+          const theaterMatch = !q || v.name.toLowerCase().includes(q);
+          if (!theaterMatch && !movieMatch) return;
+          const shows = filterShowtimes(v.shows || [], null);
+          if (shows.length === 0) return;
+          if (!venueMap.has(v.venueCode)) {
+            venueMap.set(v.venueCode, {
+              theater: {
+                id: v.venueCode,
+                name: v.name,
+                area: v.companyCode || activeCity?.name || '',
+                type: v.companyCode || 'Cinema',
+                screens: [],
+                features: v.isFnbAvailable ? ['F&B Available'] : [],
+                venueUrl: v.venueUrl,
+              },
+              movieEntries: [],
+            });
+          }
+          venueMap.get(v.venueCode).movieEntries.push({ movie: m, shows });
+        });
+      });
+      const aggregated = Array.from(venueMap.values());
+      if (aggregated.length > 0) return aggregated;
+    }
+
     return cityTheaters
       .map(theater => {
         const theaterMatch = !q || theater.name.toLowerCase().includes(q) || (theater.area || '').toLowerCase().includes(q);
@@ -128,7 +213,7 @@ export default function ShowtimesPage() {
         return { theater, movieEntries: moviesAtTheater };
       })
       .filter(Boolean);
-  }, [cityTheaters, state.movies, selectedDate, now, search, timeFilter, formatFilter, hidePast]);
+  }, [cityBundle.movies, cityTheaters, state.movies, activeCity?.name, selectedDate, now, search, timeFilter, formatFilter, hidePast]);
 
   const isToday = selectedDate === dates[0]?.iso;
 
@@ -329,7 +414,17 @@ export default function ShowtimesPage() {
         {/* Content: By Movie */}
         {viewMode === 'by-movie' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
-            {byMovieData.length === 0 ? (
+            {cityBundle.loading && byMovieData.length === 0 ? (
+              <div style={{ padding: '48px 24px', textAlign: 'center', background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 10 }}>
+                <Clock size={28} color="var(--gold)" style={{ margin: '0 auto 12px' }} />
+                <div style={{ fontFamily: 'var(--font-serif)', fontSize: 18, color: 'var(--text-primary)', marginBottom: 6 }}>
+                  Loading live showtimes in {activeCity?.name}...
+                </div>
+                <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                  Fetching real-time theaters, timings, and seat availability
+                </div>
+              </div>
+            ) : byMovieData.length === 0 ? (
               <div style={{ padding: '48px 24px', textAlign: 'center', background: 'var(--bg-card)', border: '1px dashed var(--border)', borderRadius: 10 }}>
                 <Calendar size={32} color="var(--gold-dim)" style={{ margin: '0 auto 12px' }} />
                 <div style={{ fontFamily: 'var(--font-serif)', fontSize: 18, color: 'var(--text-primary)', marginBottom: 6 }}>

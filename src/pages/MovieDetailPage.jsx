@@ -306,9 +306,15 @@ export default function MovieDetailPage() {
     fetchLiveMovieShowtimes(movie, currentCity.id, selectedShowDate)
       .then(res => {
         if (!cancelled) {
+          const venues = res?.venues || [];
+          const nextDate = res?.nextAvailableDate;
+          if (venues.length === 0 && nextDate && nextDate !== selectedShowDate && selectedShowDate === showtimeDates[0]?.iso && showtimeDates.some(d => d.iso === nextDate)) {
+            setSelectedShowDate(nextDate);
+            return;
+          }
           setLiveSeatsData({
             loading: false,
-            venues: res?.venues || [],
+            venues,
             fetchedAt: res?.fetchedAt || null,
           });
         }
