@@ -15,6 +15,19 @@ const CITY_SLUG_MAP = {
   tirupati: 'tirupati',
 };
 
+const THEATER_VENUE_CODE_MAP = {
+  'miraj-cinemas': 'MBSJ',
+  'varun-inox': 'INVB',
+  'melody-theatre': 'MELD',
+  'sangam-sarat': 'JTYS',
+  'kameswari-kinnera': 'KCMD',
+  'mukta-a2-cinemas': 'MAVC',
+  'mohini-cinemas': 'MCDV',
+  'sri-lakshmi-narasimha-theatre': 'SLKP',
+  'aaa': '1102411',
+  'stbl-cine-world': 'STMD',
+};
+
 export function getSeatsCitySlug(cityId) {
   const key = String(cityId || 'visakhapatnam').toLowerCase().trim();
   return CITY_SLUG_MAP[key] || key;
@@ -245,4 +258,155 @@ export async function fetchLiveCityShowtimesBundle(cityId, dateIso = getTodayDat
     allEvents: events,
     fetchedAt: new Date().toISOString(),
   };
+}
+
+const venueShowtimesCache = new Map();
+
+/**
+ * Resolve a CinemaScope theater to a seats.movie venue_code via direct map or fuzzy name match
+ */
+async function resolveSeatsVenueCode(theater, cityId, dateIso) {
+  if (!theater) return null;
+  if (theater.venueCode) return theater.venueCode;
+  if (THEATER_VENUE_CODE_MAP[theater.id]) return THEATER_VENUE_CODE_MAP[theater.id];
+
+  // Fallback: inspect live venues from the city's top 3 movies and fuzzy-match theater.name
+  const bundle = await fetchLiveCityShowtimesBundle(cityId, dateIso, 3);
+  const allVenues = [];
+  const seen = new Set();
+  (bundle.movies || []).forEach(entry => {
+    (entry.venues || []).forEach(v => {
+      if (!seen.has(v.venueCode)) {
+        seen.add(v.venueCode);
+        allVenues.push(v);
+      }
+    });
+  });
+
+  const targetTokens = normalizeTitle(theater.name).split(' ').filter(w => w.length >= 3);
+  if (targetTokens.length === 0) return null;
+
+  let bestMatch = null;
+  let bestScore = 0;
+  allVenues.forEach(v => {
+    const vNorm = normalizeTitle(v.name);
+    let score = 0;
+    targetTokens.forEach(tok => {
+      if (vNorm.includes(tok)) score += 1;
+    });
+    if (score > bestScore) {
+      bestScore = score;
+      bestMatch = v;
+    }
+  });
+
+  return bestScore > 0 ? bestMatch?.venueCode : null;
+}
+
+/**
+ * Fetch ALL movies & showtimes currently playing at a specific theater from seats.movie
+ */
+export async function fetchLiveTheaterShowtimes(theater, dateIso = getTodayDateString()) {
+  if (!theater) return { movies: [], nextAvailableDate: null, venue: null };
+  const cityId = theater.cityId || 'visakhapatnam';
+  const citySlug = getSeatsCitySlug(cityId);
+  const venueCode = await resolveSeatsVenueCode(theater, cityId, dateIso);
+  if (!venueCode) return { movies: [], nextAvailableDate: null, venue: null };
+
+  const cacheKey = `${venueCode}|${citySlug}|${dateIso}`;
+  const cached = venueShowtimesCache.get(cacheKey);
+  if (cached && (Date.now() - cached.ts) < CACHE_TTL_MS) {
+    return cached.data;
+  }
+
+  try {
+    const res = await fetch(
+      `/api/seats?action=venueShowtimes&venueCode=${encodeURIComponent(venueCode)}&city=${encodeURIComponent(citySlug)}&date=${encodeURIComponent(dateIso)}`
+    );
+    if (!res.ok) return { movies: [], nextAvailableDate: null, venue: null };
+    const json = await res.json();
+    const data = json?.data || {};
+    const rawEvents = data.events || [];
+    const now = new Date();
+
+    const movies = rawEvents.map(ev => {
+      const firstVar = ev.variants?.[0] || {};
+      const mins = ev.duration_minutes || 0;
+      const runtime = mins > 0 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : '2h 30m';
+      const shows = [];
+
+      (ev.variants || []).forEach(variant => {
+        (variant.shows || []).forEach((s, idx) => {
+          const time24 = parseTime24(s.time_code, s.time);
+          const clockStatus = getShowStatus(dateIso, time24, now);
+          const avail = String(s.availability || 'available').toLowerCase();
+          const isSoldOut = avail === 'sold_out' || s.avail_status === 0;
+          const status = clockStatus === 'past'
+            ? 'past'
+            : isSoldOut
+              ? 'sold_out'
+              : avail === 'filling_fast' || avail === 'almost_full'
+                ? avail
+                : clockStatus;
+
+          const fmtStr = [variant.language, variant.dimension, s.attributes].filter(Boolean).join(' • ');
+          const fmtUpper = fmtStr.toUpperCase();
+          shows.push({
+            id: `${venueCode}-${variant.event_code}-${s.session_id || idx}-${time24}`,
+            sessionId: s.session_id,
+            time24,
+            time12: s.time || time24,
+            bucket: getTimeBucket(time24),
+            status,
+            availability: avail,
+            screenName: s.screen_name || 'Screen',
+            aspectRatio: '2.39:1',
+            formatName: fmtStr || '2D',
+            screenAttributes: s.attributes || '',
+            dolbyAtmos: fmtUpper.includes('ATMOS'),
+            isLaser: fmtUpper.includes('LASER'),
+            isImax: fmtUpper.includes('IMAX'),
+            is4dx: fmtUpper.includes('4DX'),
+            minPrice: s.min_price || null,
+            maxPrice: s.max_price || null,
+            categories: Array.isArray(s.categories) ? s.categories : [],
+            language: variant.language || 'Telugu',
+            venueUrl: getBookingUrls(ev.title, cityId, theater.name).bookMyShowUrl,
+            isVerified: true,
+          });
+        });
+      });
+
+      shows.sort((a, b) => a.time24.localeCompare(b.time24));
+
+      return {
+        movie: {
+          id: firstVar.slug || firstVar.event_code || ev.title.toLowerCase().replace(/\s+/g, '-'),
+          title: ev.title,
+          posterUrl: ev.landscape_url || '',
+          language: firstVar.language || 'Telugu',
+          runtime,
+          genres: ev.genres || [],
+          certificate: ev.certificate || '',
+        },
+        shows,
+      };
+    });
+
+    const rawNextDate = data.next_available_date || '';
+    const nextAvailableDate = /^\d{8}$/.test(rawNextDate)
+      ? `${rawNextDate.slice(0, 4)}-${rawNextDate.slice(4, 6)}-${rawNextDate.slice(6, 8)}`
+      : (/^\d{4}-\d{2}-\d{2}$/.test(rawNextDate) ? rawNextDate : null);
+
+    const result = {
+      movies,
+      nextAvailableDate,
+      venue: data.venue || null,
+    };
+    venueShowtimesCache.set(cacheKey, { ts: Date.now(), data: result });
+    return result;
+  } catch (err) {
+    console.warn('fetchLiveTheaterShowtimes failed:', err);
+    return { movies: [], nextAvailableDate: null, venue: null };
+  }
 }

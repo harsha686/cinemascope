@@ -8,6 +8,7 @@ import {
   getMoviesPlayingAtTheater,
   getTheaterShowtimesForMovie,
 } from '../services/showtimesService';
+import { fetchLiveTheaterShowtimes } from '../services/seatsMovieService';
 import TheaterMap from '../components/city/TheaterMap';
 import AdminTheaterFormModal from '../components/admin/AdminTheaterFormModal';
 import AddTheaterModal from '../components/theaters/AddTheaterModal';
@@ -128,7 +129,34 @@ export default function TheaterPage() {
   const [selectedDate, setSelectedDate] = useState(showtimeDates[0]?.iso || '');
   const [timeFilter, setTimeFilter] = useState('all');
   const [hidePastShows, setHidePastShows] = useState(true);
-  const moviesAtTheater = useMemo(() => getMoviesPlayingAtTheater(state.movies, theater), [state.movies, theater]);
+  const [liveTheaterSchedule, setLiveTheaterSchedule] = useState({ loading: false, movies: [] });
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!theater?.id || !selectedDate) return;
+    setLiveTheaterSchedule(prev => ({ ...prev, loading: true }));
+    fetchLiveTheaterShowtimes(theater, selectedDate)
+      .then(res => {
+        if (!cancelled) {
+          const liveMovies = res?.movies || [];
+          const nextDate = res?.nextAvailableDate;
+          if (liveMovies.length === 0 && nextDate && nextDate !== selectedDate && selectedDate === showtimeDates[0]?.iso && showtimeDates.some(d => d.iso === nextDate)) {
+            setSelectedDate(nextDate);
+            return;
+          }
+          setLiveTheaterSchedule({ loading: false, movies: liveMovies });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setLiveTheaterSchedule({ loading: false, movies: [] });
+      });
+    return () => { cancelled = true; };
+  }, [theater?.id, selectedDate]);
+
+  const localMoviesAtTheater = useMemo(() => getMoviesPlayingAtTheater(state.movies, theater), [state.movies, theater]);
+  const displayedMoviesCount = liveTheaterSchedule.movies.length > 0
+    ? liveTheaterSchedule.movies.length
+    : localMoviesAtTheater.length;
 
   // Review states
   const [showComposer, setShowComposer] = useState(false);
@@ -226,7 +254,7 @@ export default function TheaterPage() {
   }
 
   const tabs = [
-    { id: 'showtimes', label: `Now Playing (${moviesAtTheater.length})` },
+    { id: 'showtimes', label: `Now Playing (${displayedMoviesCount})` },
     { id: 'screens', label: 'Screens' },
     { id: 'reviews', label: `Reviews (${allTheaterReviews.length})` },
     { id: 'about', label: 'About' },
@@ -482,7 +510,13 @@ export default function TheaterPage() {
               })}
             </div>
 
-            {moviesAtTheater.length === 0 ? (
+            {liveTheaterSchedule.loading && liveTheaterSchedule.movies.length === 0 ? (
+              <div style={{ padding: 36, textAlign: 'center', background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 8 }}>
+                <Clock size={28} color="var(--gold)" style={{ margin: '0 auto 10px' }} />
+                <div style={{ fontSize: 15, color: 'var(--gold)', marginBottom: 4 }}>Loading live movies & showtimes for {theater.name}...</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Syncing real-time schedules and ticket availability</div>
+              </div>
+            ) : displayedMoviesCount === 0 ? (
               <div style={{ padding: 36, textAlign: 'center', background: 'var(--bg-card)', border: '1px dashed var(--border)', borderRadius: 8 }}>
                 <Clock size={28} color="var(--gold-dim)" style={{ margin: '0 auto 10px' }} />
                 <div style={{ fontSize: 15, color: 'var(--text-primary)', marginBottom: 4 }}>No movies currently scheduled</div>
@@ -490,10 +524,12 @@ export default function TheaterPage() {
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                {moviesAtTheater.map(m => {
-                  const rawShows = getTheaterShowtimesForMovie(m, theater, selectedDate);
-                  const filteredShows = rawShows.filter(s => {
-                    if (timeFilter === 'starting_soon') return s.status === 'starting_soon';
+                {(liveTheaterSchedule.movies.length > 0
+                  ? liveTheaterSchedule.movies
+                  : localMoviesAtTheater.map(m => ({ movie: m, shows: getTheaterShowtimesForMovie(m, theater, selectedDate) }))
+                ).map(({ movie: m, shows: rawShows }) => {
+                  const filteredShows = (rawShows || []).filter(s => {
+                    if (timeFilter === 'starting_soon') return s.status === 'starting_soon' || s.status === 'filling_fast';
                     if (['morning', 'afternoon', 'evening', 'night'].includes(timeFilter)) return s.bucket === timeFilter;
                     return true;
                   });
@@ -515,14 +551,14 @@ export default function TheaterPage() {
                         style={{ display: 'flex', alignItems: 'center', gap: 12, cursor: 'pointer' }}
                       >
                         {m.posterUrl && (
-                          <img src={m.posterUrl} alt={m.title} style={{ width: 42, height: 62, objectFit: 'cover', borderRadius: 4 }} />
+                          <img src={m.posterUrl} alt={m.title} style={{ width: 52, height: 62, objectFit: 'cover', borderRadius: 4 }} />
                         )}
                         <div>
                           <div style={{ fontFamily: 'var(--font-serif)', fontSize: 17, color: 'var(--text-primary)' }}>
                             {m.title}
                           </div>
                           <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-                            {m.language} · {m.runtime || '2h 30m'} · {(m.genres || []).slice(0, 2).join(', ')}
+                            {m.language} · {m.runtime || '2h 30m'}{m.genres?.length ? ` · ${m.genres.slice(0, 2).join(', ')}` : ''}
                           </div>
                         </div>
                       </div>
